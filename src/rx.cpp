@@ -26,6 +26,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSI
 #include "nmea_comms/rx.h"
 #include "nmea_comms/tx.h"
 #include "nmea_comms/checksum.h"
+#include "nmea_comms/typed_publishers.h"
 
 #include <poll.h>
 #include <sstream>
@@ -45,7 +46,9 @@ static const rclcpp::Logger LOGGER = rclcpp::get_logger("nmea_comms");
 #define RX_INITIAL_LENGTH 40
 #define RX_SUCCESSIVE_LENGTH 8
 
-static void _handle_sentence(rclcpp::Publisher<nmea_msgs::msg::Sentence>::SharedPtr& publisher, const rclcpp::Time& stamp, const char* sentence, const char* frame_id)
+static void _handle_sentence(rclcpp::Publisher<nmea_msgs::msg::Sentence>::SharedPtr& publisher,
+                             TypedPublishers* typed, const rclcpp::Time& stamp, const char* sentence,
+                             const char* frame_id)
 {
   RCLCPP_DEBUG(LOGGER, "Sentence RX: %s", sentence);
 
@@ -54,19 +57,30 @@ static void _handle_sentence(rclcpp::Publisher<nmea_msgs::msg::Sentence>::Shared
   sentence_msg.header.stamp = stamp;
   sentence_msg.header.frame_id = frame_id;
   publisher->publish(sentence_msg);
+
+  if (typed && !typed->publish(sentence_msg.sentence, sentence_msg.header))
+  {
+    RCLCPP_DEBUG(LOGGER, "Sentence not converted to a typed message: %s", sentence);
+  }
 }
 
 
 static std::atomic<bool> threads_active(true);
 
 static void _thread_func(rclcpp::Node::SharedPtr n, int fd, std::string frame_id,
-                         uint32_t byte_time_ns)
+                         uint32_t byte_time_ns, bool publish_typed)
 {
   RCLCPP_DEBUG(LOGGER, "New connection handler thread beginning.");
 
   auto pub = n->create_publisher<nmea_msgs::msg::Sentence>("nmea_sentence", 5);
   auto sub = n->create_subscription<nmea_msgs::msg::Sentence>("nmea_sentence_out", 5,
       [fd](const nmea_msgs::msg::Sentence::ConstSharedPtr msg) { tx_msg_callback(msg, fd); });
+
+  std::unique_ptr<TypedPublishers> typed;
+  if (publish_typed)
+  {
+    typed.reset(new TypedPublishers(n));
+  }
 
   struct pollfd pollfds[] = { { fd, POLLIN, 0 } };
   char buffer[2048];
@@ -95,6 +109,7 @@ static void _thread_func(rclcpp::Node::SharedPtr n, int fd, std::string frame_id
       RCLCPP_DEBUG(LOGGER, "Shutting down publisher and subscriber.");
       pub.reset();
       sub.reset();
+      typed.reset();
       RCLCPP_DEBUG(LOGGER, "Closing file descriptor.");
       close(fd);
       RCLCPP_DEBUG(LOGGER, "Exiting handler thread.");
@@ -149,6 +164,7 @@ static void _thread_func(rclcpp::Node::SharedPtr n, int fd, std::string frame_id
       RCLCPP_DEBUG(LOGGER, "Shutting down publisher and subscriber.");
       pub.reset();
       sub.reset();
+      typed.reset();
       RCLCPP_DEBUG(LOGGER, "Closing file descriptor.");
       close(fd);
       RCLCPP_DEBUG(LOGGER, "Exiting handler thread.");
@@ -179,7 +195,7 @@ static void _thread_func(rclcpp::Node::SharedPtr n, int fd, std::string frame_id
       char* sentence_end = strchr(sentence, '\r');
       if (sentence_end == NULL) break;
       *sentence_end = '\0';
-      _handle_sentence(pub, now, sentence, frame_id.c_str());
+      _handle_sentence(pub, typed.get(), now, sentence, frame_id.c_str());
       buffer_read = sentence_end + 1;
     }
 
@@ -237,13 +253,14 @@ void rx_stop_all()
   RCLCPP_INFO_STREAM(LOGGER, "Closed " << thread_close_i << " thread(s) cleanly.");
 }
 
-void rx_thread_start(rclcpp::Node::SharedPtr n, int fd, std::string frame_id, uint32_t byte_time_ns)
+void rx_thread_start(rclcpp::Node::SharedPtr n, int fd, std::string frame_id, uint32_t byte_time_ns,
+                     bool publish_typed)
 {
   rx_prune_threads();
   rx_threads.emplace_back(new RxThread());
   RxThread* rx = rx_threads.back().get();
   rx->thread = std::thread([=]() {
-    _thread_func(n, fd, frame_id, byte_time_ns);
+    _thread_func(n, fd, frame_id, byte_time_ns, publish_typed);
     rx->done = true;
   });
 }
