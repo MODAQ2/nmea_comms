@@ -9,11 +9,13 @@
 
   <maintainer email="mpurvis@clearpathrobotics.com">Mike Purvis</maintainer>
   <author email="mpurvis@clearpathrobotics.com">Mike Purvis</author>
-  
-    <url type="repository">https://github.com/ros-drivers/nmea_comms.git</url>
+
+  <url type="repository">https://github.com/ros-drivers/nmea_comms.git</url>
   <url type="bugtracker">https://github.com/ros-drivers/nmea_comms/issues</url>
 
-  <license>BSD<  <buildtool_depend>ament_cmake</buildtool_depend>
+  <license>BSD</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
 
   <depend>rclcpp</depend>
   <depend>nmea_msgs</depend>
