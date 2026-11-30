@@ -23,7 +23,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCL
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
-#include "ros/ros.h"
+#include "rclcpp/rclcpp.hpp"
 
 #include <unistd.h>
 #include <fcntl.h>
@@ -31,8 +31,10 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSI
 
 #include "nmea_comms/rx.h"
 
+static const rclcpp::Logger LOGGER = rclcpp::get_logger("nmea_comms");
 
-void manage_connection(const ros::TimerEvent& event, ros::NodeHandle& n, std::string port, int32_t baud, std::string frame_id)
+
+void manage_connection(rclcpp::Node::SharedPtr n, std::string port, int32_t baud, std::string frame_id)
 {
   if (rx_prune_threads() > 0)
   {
@@ -43,16 +45,16 @@ void manage_connection(const ros::TimerEvent& event, ros::NodeHandle& n, std::st
   // Only output error messages when things were previously peachy.
   static int previous_success = 1;
 
-  while (ros::ok())
+  while (rclcpp::ok())
   {
-    ROS_DEBUG_STREAM("Opening serial port: " << port);
+    RCLCPP_DEBUG_STREAM(LOGGER, "Opening serial port: " << port);
     int serial_fd = open(port.c_str(), O_RDWR | O_NOCTTY | O_NDELAY | O_NONBLOCK);
 
     if (serial_fd == -1)
     {
       if (previous_success)
       {
-        ROS_ERROR_STREAM("Could not open " << port << ".");
+        RCLCPP_ERROR_STREAM(LOGGER, "Could not open " << port << ".");
       }
       goto retry_connection;
     }
@@ -61,7 +63,7 @@ void manage_connection(const ros::TimerEvent& event, ros::NodeHandle& n, std::st
     {
       if (previous_success)
       {
-        ROS_ERROR_STREAM("File " << port << " is not a tty.");
+        RCLCPP_ERROR_STREAM(LOGGER, "File " << port << " is not a tty.");
       }
       goto close_serial;
     }
@@ -73,7 +75,7 @@ void manage_connection(const ros::TimerEvent& event, ros::NodeHandle& n, std::st
 
     options.c_cflag |= (CLOCAL | CREAD);
 
-    ROS_DEBUG_STREAM("Setting baud rate: " << baud);
+    RCLCPP_DEBUG_STREAM(LOGGER, "Setting baud rate: " << baud);
     switch (baud)
     {
     case 9600:
@@ -97,8 +99,8 @@ void manage_connection(const ros::TimerEvent& event, ros::NodeHandle& n, std::st
       cfsetospeed(&options, B115200);
       break;
     default:
-      ROS_FATAL_STREAM("Unsupported baud rate: " << baud);
-      ros::shutdown();
+      RCLCPP_FATAL_STREAM(LOGGER, "Unsupported baud rate: " << baud);
+      rclcpp::shutdown();
     }
     options.c_iflag = 0;
     options.c_oflag = 0;
@@ -108,7 +110,7 @@ void manage_connection(const ros::TimerEvent& event, ros::NodeHandle& n, std::st
     tcsetattr(serial_fd, TCSAFLUSH, &options);
 
     // Successful connection setup; kick off servicing thread.
-    ROS_INFO_STREAM("Successfully connected on " << port << ".");
+    RCLCPP_INFO_STREAM(LOGGER, "Successfully connected on " << port << ".");
     previous_success = 1;
     rx_thread_start(n, serial_fd, frame_id, 1000000000 / baud * 10);
     break;
@@ -119,34 +121,31 @@ close_serial:
 retry_connection:
     if (previous_success)
     {
-      ROS_ERROR("Retrying connection every 1 second.");
+      RCLCPP_ERROR(LOGGER, "Retrying connection every 1 second.");
       previous_success = 0;
     }
 
-    ros::Duration(1.0).sleep();
+    rclcpp::sleep_for(std::chrono::seconds(1));
   }
 }
 
 
 int main(int argc, char **argv)
 {
-  ros::init(argc, argv, "nmea_serial_node");
-  ros::NodeHandle n_local("~");
-  ros::NodeHandle n;
+  rclcpp::init(argc, argv);
+  auto n = std::make_shared<rclcpp::Node>("nmea_serial_node");
 
-  std::string port;
-  int32_t baud;
-  n_local.param<std::string>("port", port, "/dev/ttyUSB0");
-  n_local.param("baud", baud, 115200);
+  std::string port = n->declare_parameter<std::string>("port", "/dev/ttyUSB0");
+  int32_t baud = n->declare_parameter<int>("baud", 115200);
+  std::string frame_id = n->declare_parameter<std::string>("frame_id", "navsat");
 
-  std::string frame_id;
-  n_local.param<std::string>("frame_id", frame_id, "navsat");
+  auto timer = n->create_wall_timer(std::chrono::seconds(1),
+                                    [=]() { manage_connection(n, port, baud, frame_id); });
 
-  ros::Timer timer = n.createTimer(ros::Duration(1.0),
-                                   boost::bind(manage_connection, _1, n, port, baud, frame_id));
-  ros::spin();
+  rclcpp::spin(n);
 
   rx_stop_all();
+  rclcpp::shutdown();
 
   return 0;
 }

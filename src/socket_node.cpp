@@ -23,8 +23,8 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCL
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
-#include "ros/ros.h"
-#include "nmea_msgs/Sentence.h"
+#include "rclcpp/rclcpp.hpp"
+#include "nmea_msgs/msg/sentence.hpp"
 
 #include "nmea_comms/rx.h"
 #include "nmea_comms/tx.h"
@@ -32,9 +32,14 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSI
 #include <poll.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include <strings.h>
+#include <unistd.h>
+#include <thread>
+
+static const rclcpp::Logger LOGGER = rclcpp::get_logger("nmea_comms");
 
 
-void msg_callback(const nmea_msgs::SentenceConstPtr sentence_msg_ptr)
+void msg_callback(const nmea_msgs::msg::Sentence::ConstSharedPtr)
 {
   // noop
 }
@@ -42,22 +47,18 @@ void msg_callback(const nmea_msgs::SentenceConstPtr sentence_msg_ptr)
 
 int main(int argc, char **argv)
 {
-  ros::init(argc, argv, "nmea_socket_node");
-  ros::NodeHandle n_local("~");
-  ros::NodeHandle n;
+  rclcpp::init(argc, argv);
+  auto n = std::make_shared<rclcpp::Node>("nmea_socket_node");
 
   int listener_fd = socket(AF_INET, SOCK_STREAM, 0);
   if (listener_fd < 0)
   {
-    ROS_FATAL("ERROR opening socket");
-    ros::shutdown();
+    RCLCPP_FATAL(LOGGER, "ERROR opening socket");
+    rclcpp::shutdown();
   }
 
-  int port;
-  n_local.param("port", port, 29500);
-
-  std::string frame_id;
-  n_local.param<std::string>("frame_id", frame_id, "navsat");
+  int port = n->declare_parameter<int>("port", 29500);
+  std::string frame_id = n->declare_parameter<std::string>("frame_id", "navsat");
 
   /* Initialize socket structure */
   struct sockaddr_in serv_addr, cli_addr;
@@ -75,10 +76,10 @@ int main(int argc, char **argv)
     {
       if (previous_success)
       {
-        ROS_ERROR("Unable to bind socket. Is port %d in use? Retrying every 1s.", port);
+        RCLCPP_ERROR(LOGGER, "Unable to bind socket. Is port %d in use? Retrying every 1s.", port);
         previous_success = 0;
       }
-      ros::Duration(1.0).sleep();
+      rclcpp::sleep_for(std::chrono::seconds(1));
     }
     else
     {
@@ -87,16 +88,12 @@ int main(int argc, char **argv)
   }
 
   // Start ROS spinning in the background.
-  ros::AsyncSpinner spinner(1);
-  spinner.start();
+  std::thread spinner([n]() { rclcpp::spin(n); });
 
-  // Dummy publisher and subscriber.
-  // These are here because rospy has some bugs related to setting up
-  // and tearing down the same connection repeatly. So having these topics
-  // persistently available avoids issues with external Python-based nodes.
-  // See: https://github.com/ros/ros_comm/issues/129
-  ros::Publisher dummy_pub = n.advertise<nmea_msgs::Sentence>("nmea_sentence", 5);
-  ros::Subscriber dummy_sub = n.subscribe<nmea_msgs::Sentence>("nmea_sentence_out", 5, msg_callback);
+  // Dummy publisher and subscriber, so the topics persistently exist even
+  // when no clients are connected.
+  auto dummy_pub = n->create_publisher<nmea_msgs::msg::Sentence>("nmea_sentence", 5);
+  auto dummy_sub = n->create_subscription<nmea_msgs::msg::Sentence>("nmea_sentence_out", 5, msg_callback);
 
   // Now start listening for the clients, here
   // process will go in sleep mode and will wait
@@ -105,9 +102,9 @@ int main(int argc, char **argv)
 
   unsigned int clilen = sizeof(cli_addr);
 
-  ROS_INFO("Now listening for connections on port %d.", port);
+  RCLCPP_INFO(LOGGER, "Now listening for connections on port %d.", port);
   struct pollfd pollfds[] = { { listener_fd, POLLIN, 0 } };
-  while (ros::ok())
+  while (rclcpp::ok())
   {
     int retval = poll(pollfds, 1, 500);
     if (retval > 0)
@@ -125,12 +122,13 @@ int main(int argc, char **argv)
     else
     {
       // just in case
-      ros::Duration(0.2).sleep();
+      rclcpp::sleep_for(std::chrono::milliseconds(200));
     }
   }
 
   rx_stop_all();
-
+  rclcpp::shutdown();
+  spinner.join();
   close(listener_fd);
   return 0;
 }

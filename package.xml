@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<package>
+<package format="3">
   <name>nmea_comms</name>
   <version>1.2.0</version>
   <description>
@@ -10,21 +10,21 @@
   <maintainer email="mpurvis@clearpathrobotics.com">Mike Purvis</maintainer>
   <author email="mpurvis@clearpathrobotics.com">Mike Purvis</author>
   
-  <url type="website">http://wiki.ros.org/nmea_comms</url>
-  <url type="repository">https://github.com/ros-drivers/nmea_comms.git</url>
+    <url type="repository">https://github.com/ros-drivers/nmea_comms.git</url>
   <url type="bugtracker">https://github.com/ros-drivers/nmea_comms/issues</url>
 
-  <license>BSD</license>
+  <license>BSD<  <buildtool_depend>ament_cmake</buildtool_depend>
 
-  <buildtool_depend>catkin</buildtool_depend>
-  <build_depend>roscpp</build_depend>
-  <build_depend>roslint</build_depend>
-  <build_depend>nmea_msgs</build_depend>
-  <build_depend>roslaunch</build_depend>
-  <build_depend>rostest</build_depend>
-  <run_depend>roscpp</run_depend>
-  <run_depend>nmea_msgs</run_depend>
+  <depend>rclcpp</depend>
+  <depend>nmea_msgs</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>launch</test_depend>
+  <test_depend>launch_ros</test_depend>
+  <test_depend>launch_testing</test_depend>
+  <test_depend>launch_testing_ament_cmake</test_depend>
 
   <export>
+    <build_type>ament_cmake</build_type>
   </export>
 </package>

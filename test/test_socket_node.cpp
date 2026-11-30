@@ -28,29 +28,41 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSI
 #include <netinet/tcp.h>
 #include <gtest/gtest.h>
 
-#include <ros/ros.h>
-#include "nmea_msgs/Sentence.h"
+#include <chrono>
+#include <thread>
+#include <mutex>
+#include <string.h>
+#include <unistd.h>
+#include "rclcpp/rclcpp.hpp"
+#include "nmea_msgs/msg/sentence.hpp"
 
 
-int g_argc;
-char** g_argv;
+static void sleep_s(double s)
+{
+  std::this_thread::sleep_for(std::chrono::duration<double>(s));
+}
 
 class NMEASocketTest : public testing::Test
 {
   public:
-    ros::NodeHandle* n;
-    ros::Publisher tx;
-    ros::Subscriber rx;
+    rclcpp::Node::SharedPtr n;
+    rclcpp::Publisher<nmea_msgs::msg::Sentence>::SharedPtr tx;
+    rclcpp::Subscription<nmea_msgs::msg::Sentence>::SharedPtr rx;
+    rclcpp::executors::SingleThreadedExecutor executor;
+    std::thread spinner;
     const char *mock_sentence;
-    boost::shared_ptr<nmea_msgs::Sentence const> last_received;
+    std::mutex mutex;
+    nmea_msgs::msg::Sentence::ConstSharedPtr last_received;
     int total_received;
 
     NMEASocketTest() : mock_sentence("$JUST,a,test*00"), total_received(0)
     {
-      ros::init(g_argc, g_argv, "test_socket_node");
-      n = new ros::NodeHandle();
-      tx = n->advertise<nmea_msgs::Sentence>("nmea_sentence_out", 5);
-      rx = n->subscribe("nmea_sentence", 1, &NMEASocketTest::_rx_callback, this);
+      n = std::make_shared<rclcpp::Node>("test_socket_node");
+      tx = n->create_publisher<nmea_msgs::msg::Sentence>("nmea_sentence_out", 5);
+      rx = n->create_subscription<nmea_msgs::msg::Sentence>(
+        "nmea_sentence", 100, std::bind(&NMEASocketTest::_rx_callback, this, std::placeholders::_1));
+      executor.add_node(n);
+      spinner = std::thread([this]() { executor.spin(); });
     }
 
     void connect(int* sockfd)
@@ -73,16 +85,17 @@ class NMEASocketTest : public testing::Test
 
     ~NMEASocketTest()
     {
-      delete n;
+      executor.cancel();
+      spinner.join();
     }
 
-    void _rx_callback(const nmea_msgs::SentenceConstPtr& msg) {
-      ROS_INFO_STREAM("Received: [" << msg->sentence << "]");
+    void _rx_callback(const nmea_msgs::msg::Sentence::ConstSharedPtr msg) {
+      RCLCPP_INFO_STREAM(n->get_logger(), "Received: [" << msg->sentence << "]");
+      std::lock_guard<std::mutex> lock(mutex);
       total_received++;
       last_received = msg;
     }
 };
-
 
 TEST_F(NMEASocketTest, basic_rx_test)
 {
@@ -90,17 +103,17 @@ TEST_F(NMEASocketTest, basic_rx_test)
   connect(&dev);
 
   // Time for publisher and subscriber to link up.
-  ros::Duration(1.0).sleep();
+  sleep_s(1.0);
 
   char buffer[40];
   int len = sprintf(buffer, "%s%s", mock_sentence, "\r\n");
   EXPECT_EQ(len, write(dev, buffer, len));
 
   // Time for message to arrive.
-  ros::Duration(0.1).sleep();
-  ros::spinOnce();
+  sleep_s(0.1);
 
-  ASSERT_TRUE(NULL != last_received);
+  std::lock_guard<std::mutex> lock(mutex);
+  ASSERT_TRUE(nullptr != last_received);
   ASSERT_EQ(1, total_received);
   ASSERT_STREQ(mock_sentence, last_received->sentence.c_str());
   disconnect(&dev);
@@ -118,26 +131,27 @@ TEST_F(NMEASocketTest, multi_rx_test)
   }
 
   // Time for publishers and subscribers to link up.
-  ros::Duration(2.0).sleep();
+  sleep_s(2.0);
 
   for (int m = 0; m < msgs_per_dev; m++) {
     for (i = 0; i < num_devs; i++) {
       char buffer[40];
       int len = sprintf(buffer, "$MSG,blah,%d,%d*00%s", i, m, "\r\n");
-      ROS_INFO("Sending msg #%d on dev #%d: [%s]", m, i, buffer);
+      RCLCPP_INFO(n->get_logger(), "Sending msg #%d on dev #%d: [%s]", m, i, buffer);
       EXPECT_EQ(len, write(devs[i], buffer, len));
 
       // TODO: Understand better why this sleep and spin are necessary here; seems like they shouldn't be.
-      ros::Duration(0.01).sleep();
-      ros::spinOnce();
+      sleep_s(0.01);
     }
   }
 
   // Time for final messages to arrive.
-  ros::Duration(0.1).sleep();
-  ros::spinOnce();
+  sleep_s(0.1);
 
-  EXPECT_EQ(num_devs * msgs_per_dev, total_received);
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    EXPECT_EQ(num_devs * msgs_per_dev, total_received);
+  }
 
   for (i = 0; i < num_devs; i++) {
     disconnect(&(devs[i]));
@@ -151,11 +165,11 @@ TEST_F(NMEASocketTest, basic_tx_test)
   connect(&dev);
 
   // Time for publisher and subscriber to link up.
-  ros::Duration(1.0).sleep();
+  sleep_s(1.0);
 
-  nmea_msgs::Sentence msg;
+  nmea_msgs::msg::Sentence msg;
   msg.sentence = mock_sentence;
-  tx.publish(msg);
+  tx->publish(msg);
 
   // If this fails, GoogleTest will kill it after 60s.
   char buffer[40];
@@ -170,7 +184,8 @@ TEST_F(NMEASocketTest, basic_tx_test)
 int main(int argc, char **argv)
 {
   testing::InitGoogleTest(&argc, argv);
-  g_argc = argc;
-  g_argv = argv;
-  return RUN_ALL_TESTS();
+  rclcpp::init(argc, argv);
+  int result = RUN_ALL_TESTS();
+  rclcpp::shutdown();
+  return result;
 }

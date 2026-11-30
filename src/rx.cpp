@@ -30,47 +30,54 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSI
 #include <poll.h>
 #include <sstream>
 #include <sys/ioctl.h>
-#include <boost/thread.hpp>
-#include <boost/algorithm/string.hpp>
+#include <string.h>
+#include <unistd.h>
+#include <atomic>
+#include <list>
+#include <memory>
+#include <thread>
 
-#include "ros/ros.h"
-#include "nmea_msgs/Sentence.h"
+#include "rclcpp/rclcpp.hpp"
+#include "nmea_msgs/msg/sentence.hpp"
+
+static const rclcpp::Logger LOGGER = rclcpp::get_logger("nmea_comms");
 
 #define RX_INITIAL_LENGTH 40
 #define RX_SUCCESSIVE_LENGTH 8
 
-static void _handle_sentence(ros::Publisher& publisher, ros::Time& stamp, const char* sentence, const char* frame_id)
+static void _handle_sentence(rclcpp::Publisher<nmea_msgs::msg::Sentence>::SharedPtr& publisher, const rclcpp::Time& stamp, const char* sentence, const char* frame_id)
 {
-  ROS_DEBUG("Sentence RX: %s", sentence);
+  RCLCPP_DEBUG(LOGGER, "Sentence RX: %s", sentence);
 
-  static nmea_msgs::Sentence sentence_msg;
+  nmea_msgs::msg::Sentence sentence_msg;
   sentence_msg.sentence = sentence;
   sentence_msg.header.stamp = stamp;
   sentence_msg.header.frame_id = frame_id;
-  publisher.publish(sentence_msg);
+  publisher->publish(sentence_msg);
 }
 
 
-static int threads_active = 1;
+static std::atomic<bool> threads_active(true);
 
-static void _thread_func(ros::NodeHandle& n, int fd, std::string frame_id, uint32_t byte_time_ns = 0)
+static void _thread_func(rclcpp::Node::SharedPtr n, int fd, std::string frame_id,
+                         uint32_t byte_time_ns)
 {
-  ROS_DEBUG("New connection handler thread beginning.");
+  RCLCPP_DEBUG(LOGGER, "New connection handler thread beginning.");
 
-  ros::Publisher pub = n.advertise<nmea_msgs::Sentence>("nmea_sentence", 5);
-  ros::Subscriber sub = n.subscribe<nmea_msgs::Sentence>("nmea_sentence_out", 5,
-                        boost::bind(tx_msg_callback, _1, fd));
+  auto pub = n->create_publisher<nmea_msgs::msg::Sentence>("nmea_sentence", 5);
+  auto sub = n->create_subscription<nmea_msgs::msg::Sentence>("nmea_sentence_out", 5,
+      [fd](const nmea_msgs::msg::Sentence::ConstSharedPtr msg) { tx_msg_callback(msg, fd); });
 
   struct pollfd pollfds[] = { { fd, POLLIN, 0 } };
   char buffer[2048];
   char* buffer_write = buffer;
   char* buffer_end = &buffer[sizeof(buffer)];
 
-  while (threads_active)
+  while (threads_active && rclcpp::ok())
   {
     errno = 0;
     int retval = poll(pollfds, 1, 500);
-    ROS_DEBUG("Poll retval=%d, errno=%d, revents=%d", retval, errno, pollfds[0].revents);
+    RCLCPP_DEBUG(LOGGER, "Poll retval=%d, errno=%d, revents=%d", retval, errno, pollfds[0].revents);
 
     if (retval == 0)
     {
@@ -79,18 +86,18 @@ static void _thread_func(ros::NodeHandle& n, int fd, std::string frame_id, uint3
     }
     else if (retval < 0)
     {
-      ROS_FATAL("Error polling device. Terminating node.");
-      ros::shutdown();
+      RCLCPP_FATAL(LOGGER, "Error polling device. Terminating node.");
+      rclcpp::shutdown();
     }
     else if (pollfds[0].revents & (POLLHUP | POLLERR | POLLNVAL))
     {
-      ROS_INFO("Device error/hangup.");
-      ROS_DEBUG("Shutting down publisher and subscriber.");
-      pub.shutdown();
-      sub.shutdown();
-      ROS_DEBUG("Closing file descriptor.");
+      RCLCPP_INFO(LOGGER, "Device error/hangup.");
+      RCLCPP_DEBUG(LOGGER, "Shutting down publisher and subscriber.");
+      pub.reset();
+      sub.reset();
+      RCLCPP_DEBUG(LOGGER, "Closing file descriptor.");
       close(fd);
-      ROS_DEBUG("Exiting handler thread.");
+      RCLCPP_DEBUG(LOGGER, "Exiting handler thread.");
       return;
     }
 
@@ -114,23 +121,23 @@ static void _thread_func(ros::NodeHandle& n, int fd, std::string frame_id, uint3
         if (wait_for > 0)
         {
           struct timespec req = { 0, wait_for * byte_time_ns }, rem;
-          ROS_DEBUG_STREAM("Sleeping for " << wait_for << " bytes (" << byte_time_ns << " ns)");
+          RCLCPP_DEBUG_STREAM(LOGGER, "Sleeping for " << wait_for << " bytes (" << byte_time_ns << " ns)");
           nanosleep(&req, &rem);
         }
       }
     }
 
     // Read in contents of buffer and null-terminate it.
-    ros::Time now = ros::Time::now();
+    rclcpp::Time now = n->now();
     errno = 0;
     retval = read(fd, buffer_write, buffer_end - buffer_write - 1);
-    ROS_DEBUG("Read retval=%d, errno=%d", retval, errno);
-    ROS_DEBUG_COND(retval < 0, "Read error: %s", strerror(errno));
+    RCLCPP_DEBUG(LOGGER, "Read retval=%d, errno=%d", retval, errno);
+    RCLCPP_DEBUG_EXPRESSION(LOGGER, retval < 0, "Read error: %s", strerror(errno));
     if (retval > 0)
     {
       if (strnlen(buffer_write, retval) != retval)
       {
-        ROS_WARN("Null byte received from serial port, flushing buffer.");
+        RCLCPP_WARN(LOGGER, "Null byte received from serial port, flushing buffer.");
         buffer_write = buffer;
         continue;
       }
@@ -138,13 +145,13 @@ static void _thread_func(ros::NodeHandle& n, int fd, std::string frame_id, uint3
     }
     else if (retval == 0)
     {
-      ROS_INFO("Device stream ended.");
-      ROS_DEBUG("Shutting down publisher and subscriber.");
-      pub.shutdown();
-      sub.shutdown();
-      ROS_DEBUG("Closing file descriptor.");
+      RCLCPP_INFO(LOGGER, "Device stream ended.");
+      RCLCPP_DEBUG(LOGGER, "Shutting down publisher and subscriber.");
+      pub.reset();
+      sub.reset();
+      RCLCPP_DEBUG(LOGGER, "Closing file descriptor.");
       close(fd);
-      ROS_DEBUG("Exiting handler thread.");
+      RCLCPP_DEBUG(LOGGER, "Exiting handler thread.");
       return;
     }
     else
@@ -157,11 +164,11 @@ static void _thread_func(ros::NodeHandle& n, int fd, std::string frame_id, uint3
       }
       else
       {
-        ROS_FATAL("Error reading from device. retval=%d, errno=%d, revents=%d", retval, errno, pollfds[0].revents);
-        ros::shutdown();
+        RCLCPP_FATAL(LOGGER, "Error reading from device. retval=%d, errno=%d, revents=%d", retval, errno, pollfds[0].revents);
+        rclcpp::shutdown();
       }
     }
-    ROS_DEBUG_STREAM("Buffer size after reading from fd: " << buffer_write - buffer);
+    RCLCPP_DEBUG_STREAM(LOGGER, "Buffer size after reading from fd: " << buffer_write - buffer);
     *buffer_write = '\0';
 
     char* buffer_read = buffer;
@@ -179,10 +186,10 @@ static void _thread_func(ros::NodeHandle& n, int fd, std::string frame_id, uint3
     int remainder = buffer_write - buffer_read;
     if (remainder > 2000)
     {
-      ROS_WARN("Buffer size >2000 bytes, resetting buffer.");
+      RCLCPP_WARN(LOGGER, "Buffer size >2000 bytes, resetting buffer.");
       remainder = 0;
     }
-    ROS_DEBUG_STREAM("Remainder in buffer is: " << remainder);
+    RCLCPP_DEBUG_STREAM(LOGGER, "Remainder in buffer is: " << remainder);
     memmove(buffer, buffer_read, remainder);
     buffer_write = buffer + remainder;
   }
@@ -190,16 +197,23 @@ static void _thread_func(ros::NodeHandle& n, int fd, std::string frame_id, uint3
 }
 
 
-static std::list<boost::thread*> rx_threads;
+struct RxThread
+{
+  std::thread thread;
+  std::atomic<bool> done;
+  RxThread() : done(false) {}
+};
+
+static std::list<std::unique_ptr<RxThread> > rx_threads;
 
 int rx_prune_threads()
 {
-  std::list<boost::thread*>::iterator thread_iter = rx_threads.begin();
+  auto thread_iter = rx_threads.begin();
   while (thread_iter != rx_threads.end())
   {
-    if ((**thread_iter).timed_join(boost::posix_time::milliseconds(10)))
+    if ((*thread_iter)->done)
     {
-      delete *thread_iter;
+      (*thread_iter)->thread.join();
       thread_iter = rx_threads.erase(thread_iter);
     }
     else
@@ -212,29 +226,24 @@ int rx_prune_threads()
 
 void rx_stop_all()
 {
-  threads_active = 0;
-  int thread_close_i = 0;
-  std::list<boost::thread*>::iterator thread_iter = rx_threads.begin();
-  while (thread_iter != rx_threads.end())
+  threads_active = false;
+  // Handler threads poll with a 500ms timeout, so they exit promptly.
+  int thread_close_i = rx_threads.size();
+  for (auto& rx_thread : rx_threads)
   {
-    if ((**thread_iter).timed_join(boost::posix_time::milliseconds(600)))
-    {
-      // Thread joined cleanly.
-      thread_close_i++;
-    }
-    else
-    {
-      ROS_WARN("Thread required interrupt() to exit.");
-      (**thread_iter).interrupt();
-    }
-    delete *thread_iter;
-    thread_iter = rx_threads.erase(thread_iter);
+    rx_thread->thread.join();
   }
-  ROS_INFO_STREAM("Closed " << thread_close_i << " thread(s) cleanly.");
+  rx_threads.clear();
+  RCLCPP_INFO_STREAM(LOGGER, "Closed " << thread_close_i << " thread(s) cleanly.");
 }
 
-void rx_thread_start(ros::NodeHandle& n, int fd, std::string frame_id, uint32_t byte_time_ns)
+void rx_thread_start(rclcpp::Node::SharedPtr n, int fd, std::string frame_id, uint32_t byte_time_ns)
 {
   rx_prune_threads();
-  rx_threads.push_back(new boost::thread(_thread_func, boost::ref(n), fd, frame_id, byte_time_ns));
+  rx_threads.emplace_back(new RxThread());
+  RxThread* rx = rx_threads.back().get();
+  rx->thread = std::thread([=]() {
+    _thread_func(n, fd, frame_id, byte_time_ns);
+    rx->done = true;
+  });
 }

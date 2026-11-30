@@ -1,55 +1,56 @@
-cmake_minimum_required(VERSION 2.8.3)
+cmake_minimum_required(VERSION 3.8)
 project(nmea_comms)
 
-find_package(catkin REQUIRED COMPONENTS roscpp roslaunch roslint nmea_msgs rostest)
-
-catkin_package(
-   INCLUDE_DIRS include
-)
-
-###########
-## Build ##
-###########
-
-include_directories(include ${catkin_INCLUDE_DIRS})
-add_library(${PROJECT_NAME}_lib src/rx.cpp src/tx.cpp src/checksum.cpp)
-target_link_libraries(${PROJECT_NAME}_lib ${catkin_LIBRARIES})
-
-add_executable(nmea_serial_node src/serial_node.cpp)
-set_target_properties(nmea_serial_node PROPERTIES OUTPUT_NAME serial_node PREFIX "")
-add_dependencies(nmea_serial_node nmea_msgs_gencpp)
-target_link_libraries(nmea_serial_node ${catkin_LIBRARIES} ${PROJECT_NAME}_lib)
-
-add_executable(nmea_socket_node src/socket_node.cpp)
-set_target_properties(nmea_socket_node PROPERTIES OUTPUT_NAME socket_node PREFIX "")
-add_dependencies(nmea_socket_node nmea_msgs_gencpp)
-target_link_libraries(nmea_socket_node ${catkin_LIBRARIES} ${PROJECT_NAME}_lib)
-
-#############
-## Install ##
-#############
-
-install(TARGETS nmea_serial_node nmea_socket_node ${PROJECT_NAME}_lib
-  ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
-  LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
-  RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
-)
-
-install(DIRECTORY launch
-  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
-)
-
-#############
-## Testing ##
-#############
-
-if (CATKIN_ENABLE_TESTING)
-  add_rostest_gtest(nmea_socket_node_test test/socket_node.test test/test_socket_node.cpp)
-  target_link_libraries(nmea_socket_node_test ${catkin_LIBRARIES})
-  add_dependencies(nmea_socket_node_test nmea_socket_node nmea_msgs_gencpp)
-
-  roslaunch_add_file_check(launch/tee.launch
-    DEPENDENCIES nmea_socket_node nmea_serial_node)
-
-  roslint_cpp()
+if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
+
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(nmea_msgs REQUIRED)
+
+add_library(${PROJECT_NAME}_lib src/rx.cpp src/tx.cpp src/checksum.cpp)
+target_include_directories(${PROJECT_NAME}_lib PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+ament_target_dependencies(${PROJECT_NAME}_lib rclcpp nmea_msgs)
+
+add_executable(serial_node src/serial_node.cpp)
+target_link_libraries(serial_node ${PROJECT_NAME}_lib)
+ament_target_dependencies(serial_node rclcpp nmea_msgs)
+
+add_executable(socket_node src/socket_node.cpp)
+target_link_libraries(socket_node ${PROJECT_NAME}_lib)
+ament_target_dependencies(socket_node rclcpp nmea_msgs)
+
+install(TARGETS ${PROJECT_NAME}_lib
+  EXPORT export_${PROJECT_NAME}
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin)
+
+install(TARGETS serial_node socket_node
+  DESTINATION lib/${PROJECT_NAME})
+
+install(DIRECTORY include/ DESTINATION include)
+install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
+
+if(BUILD_TESTING)
+  find_package(launch_testing_ament_cmake REQUIRED)
+
+  find_package(GTest REQUIRED)
+  add_executable(test_socket_node test/test_socket_node.cpp)
+  target_link_libraries(test_socket_node GTest::gtest)
+  ament_target_dependencies(test_socket_node rclcpp nmea_msgs)
+  install(TARGETS test_socket_node DESTINATION lib/${PROJECT_NAME})
+
+  add_launch_test(test/socket_node_launch_test.py
+    TARGET socket_node_test
+    TIMEOUT 120)
+endif()
+
+ament_export_include_directories(include)
+ament_export_libraries(${PROJECT_NAME}_lib)
+ament_export_dependencies(rclcpp nmea_msgs)
+ament_export_targets(export_${PROJECT_NAME})
+ament_package()

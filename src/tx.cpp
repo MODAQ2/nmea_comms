@@ -28,13 +28,14 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSI
 
 #include <stdio.h>
 #include <poll.h>
-#include <boost/algorithm/string.hpp>
+#include <unistd.h>
 
-#include "ros/ros.h"
-#include "nmea_msgs/Sentence.h"
+#include "rclcpp/rclcpp.hpp"
+#include "nmea_msgs/msg/sentence.hpp"
 
+static const rclcpp::Logger LOGGER = rclcpp::get_logger("nmea_comms");
 
-void tx_msg_callback(const nmea_msgs::SentenceConstPtr sentence_msg_ptr, int fd)
+void tx_msg_callback(const nmea_msgs::msg::Sentence::ConstSharedPtr sentence_msg_ptr, int fd)
 {
   static int consecutive_errors = 0;
 
@@ -46,21 +47,21 @@ void tx_msg_callback(const nmea_msgs::SentenceConstPtr sentence_msg_ptr, int fd)
   // written out.
   const char* buffer_write = buffer;
   struct pollfd pollfds[] = { { fd, POLLOUT, 0 } };
-  while (ros::ok())
+  while (rclcpp::ok())
   {
     int retval = poll(pollfds, 1, 1000);
 
     if (pollfds[0].revents & POLLHUP)
     {
-      ROS_INFO("Device hangup occurred on attempted write.");
+      RCLCPP_INFO(LOGGER, "Device hangup occurred on attempted write.");
       return;
-      //ros::shutdown();
+      //rclcpp::shutdown();
     }
 
     if (pollfds[0].revents & POLLERR)
     {
-      ROS_FATAL("Killing node due to device error.");
-      ros::shutdown();
+      RCLCPP_FATAL(LOGGER, "Killing node due to device error.");
+      rclcpp::shutdown();
     }
 
     retval = write(fd, buffer_write, buffer_length - (buffer_write - buffer));
@@ -70,12 +71,12 @@ void tx_msg_callback(const nmea_msgs::SentenceConstPtr sentence_msg_ptr, int fd)
     }
     else
     {
-      ROS_WARN("Device write error; abandoning message (%s).",
+      RCLCPP_WARN(LOGGER, "Device write error; abandoning message (%s).",
                sentence_msg_ptr->sentence.c_str());
       if (++consecutive_errors >= 10)
       {
-        ROS_FATAL("Killing node due to %d consecutive write errors.", consecutive_errors);
-        ros::shutdown();
+        RCLCPP_FATAL(LOGGER, "Killing node due to %d consecutive write errors.", consecutive_errors);
+        rclcpp::shutdown();
       }
       break;
     }

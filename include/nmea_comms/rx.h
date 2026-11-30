@@ -26,11 +26,8 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSI
 #include <string>
 #include <stdint.h>
 
-namespace ros
-{
-class NodeHandle;
-};
+#include "rclcpp/rclcpp.hpp"
 
-void rx_thread_start(ros::NodeHandle& n, int fd, std::string frame_id, uint32_t byte_time_ns = 0);
+void rx_thread_start(rclcpp::Node::SharedPtr n, int fd, std::string frame_id, uint32_t byte_time_ns = 0);
 void rx_stop_all();
 int rx_prune_threads();

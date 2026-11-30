@@ -23,11 +23,6 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCL
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
-#include "ros/ros.h"
+#include "nmea_msgs/msg/sentence.hpp"
 
-namespace nmea_msgs
-{
-ROS_DECLARE_MESSAGE(Sentence);
-}
-
-void tx_msg_callback(const nmea_msgs::SentenceConstPtr sentence_msg_ptr, int fd);
+void tx_msg_callback(const nmea_msgs::msg::Sentence::ConstSharedPtr sentence_msg_ptr, int fd);
