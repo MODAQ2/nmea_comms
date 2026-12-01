@@ -20,6 +20,7 @@
 #include "nmea_msgs/msg/mmb.hpp"
 #include "nmea_msgs/msg/mta.hpp"
 #include "nmea_msgs/msg/mwd.hpp"
+#include "nmea_msgs/msg/psvsw.hpp"
 #include "nmea_msgs/msg/ths.hpp"
 #include "nmea_msgs/msg/tirot.hpp"
 #include "nmea_msgs/msg/vwr.hpp"
@@ -433,6 +434,91 @@ bool parse_xdr(const Fields& f, nmea_msgs::msg::Xdr& m)
   return r.ok();
 }
 
+bool parse_psvsw(const Fields& f, nmea_msgs::msg::Psvsw& m)
+{
+  Reader r(f);
+ 
+  m.heading = r.flt(0);
+  m.hs = r.flt(1);
+  m.dominant_period = r.flt(2);
+  m.dominant_period_fw = r.flt(3);
+  m.dominant_period_tw = r.flt(4);
+  m.tzc = r.flt(5);
+  m.pmax = r.flt(6);
+  m.average_period_apd = r.flt(7);
+  m.wave_direction = r.flt(8);
+  m.wave_direction_fw = r.flt(9);
+  m.wave_direction_tw = r.flt(10);
+  m.wave_direction_cf = r.flt(11);
+  m.mean_wave_dir = r.flt(12);
+  m.mean_wave_dir_tw = r.flt(13);
+  m.mean_wave_dir_cf = r.flt(14);
+  m.hmax = r.flt(15);
+  m.hmax2 = r.flt(16);
+  m.average_period_tb = r.flt(17);
+  m.a1 = r.flt(18);
+  m.b1 = r.flt(19);
+  m.a2 = r.flt(20);
+  m.b2 = r.flt(21);
+  m.wave_speed = r.flt(22);
+  m.wave_length = r.flt(23);
+  m.gn = r.flt(24);
+  m.dp1 = r.flt(25);
+  m.dp2 = r.flt(26);
+  m.max_acc_x = r.flt(27);
+  m.max_acc_x_index = r.flt(28);
+  m.max_acc_y = r.flt(29);
+  m.max_acc_y_index = r.flt(30);
+  m.max_acc_z = r.flt(31);
+  m.max_acc_z_index = r.flt(32);
+  m.long_crestedness = r.flt(33);
+  m.first_order_spread = r.flt(34);
+  m.mean_spreading_angle = r.flt(35);
+  m.hs_wind = r.flt(36);
+  m.period_wind = r.flt(37);
+  m.direction_wind = r.flt(38);
+  m.hs_swell = r.flt(39);
+  m.period_swell = r.flt(40);
+  m.direction_swell = r.flt(41);
+  m.hm0 = r.flt(42);
+  m.hm1 = r.flt(43);
+  m.tmean = r.flt(44);
+  m.tpeak = r.flt(45);
+  m.epsilon = r.flt(46);
+  m.h3eps = r.flt(47);
+  m.m0 = r.flt(48);
+  m.m1 = r.flt(49);
+  m.m2 = r.flt(50);
+  m.m3 = r.flt(51);
+  m.m4 = r.flt(52);
+  m.h2 = r.flt(53);
+  m.t2 = r.flt(54);
+  m.h3 = r.flt(55);
+  m.t3 = r.flt(56);
+  m.h10 = r.flt(57);
+  m.t10 = r.flt(58);
+  m.havg = r.flt(59);
+  m.hmax_zc = r.flt(60);
+  m.tilt_mean = r.flt(61);
+  m.tilt_sd = r.flt(62);
+  m.tilt_max = r.flt(63);
+  m.heading_mean = r.flt(64);
+  m.heading_sd = r.flt(65);
+  m.pitch_mean = r.flt(66);
+  m.pitch_sd = r.flt(67);
+  m.roll_mean = r.flt(68);
+  m.roll_sd = r.flt(69);
+  m.heading_dot_wd = r.flt(70);
+  m.heading_cross_wd = r.flt(71);
+  m.wave_encounter_angle = r.flt(72);
+  m.identity = r.str(73);
+  m.date_time = r.str(74);
+  m.voltage = r.flt(75);
+  m.cpu_temperature = r.flt(76);
+  m.index = r.integer<uint16_t>(77);
+  return r.ok();
+}
+
 std::vector<std::string> split(const std::string& s)
 {
   std::vector<std::string> out;
@@ -497,6 +583,7 @@ TypedPublishers::TypedPublishers(rclcpp::Node::SharedPtr n) : node_(n)
   add<nmea_msgs::msg::Wimda>("MDA", "wimda", 20, parse_mda);
   add<nmea_msgs::msg::Wimwv>("MWV", "wimwv", 5, parse_mwv);
   add<nmea_msgs::msg::Xdr>("XDR", "xdr", 4, parse_xdr);
+  add<nmea_msgs::msg::Psvsw>("PSVSW", "psvsw", 60, parse_psvsw);
 }
 
 template <typename Msg>
@@ -542,9 +629,18 @@ bool TypedPublishers::publish(const std::string& sentence, const std_msgs::msg::
 
   Fields fields = split(body);
   const std::string address = fields.front();
-  // Talker (2 chars) followed by formatter (3 chars); proprietary sentences
-  // start with 'P' and are not handled.
-  if (address.size() != 5 || address[0] == 'P')
+  if (address == "PSVSW")
+  {
+    fields.erase(fields.begin());
+    auto handler = handlers_.find(address);
+    if (handler == handlers_.end())
+    {
+      return false;
+    }
+    return handler->second(fields, header, "$" + address);
+  }
+  // Talker (2 chars) followed by formatter (3 chars).
+  if (address.size() != 5)
   {
     return false;
   }
