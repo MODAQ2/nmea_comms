@@ -46,35 +46,39 @@ static const rclcpp::Logger LOGGER = rclcpp::get_logger("nmea_comms");
 #define RX_INITIAL_LENGTH 40
 #define RX_SUCCESSIVE_LENGTH 8
 
-static void _handle_sentence(rclcpp::Publisher<nmea_msgs::msg::Sentence>::SharedPtr& publisher,
-                             TypedPublishers* typed, const rclcpp::Time& stamp, const char* sentence,
-                             const char* frame_id)
+static void _handle_sentence(rclcpp::Publisher<nmea_msgs::msg::Sentence>::SharedPtr &publisher,
+                             TypedPublishers *typed, const rclcpp::Time &stamp, const char *sentence,
+                             const char *frame_id, bool publish_raw_nmea_string)
 {
   RCLCPP_DEBUG(LOGGER, "Sentence RX: %s", sentence);
-
   nmea_msgs::msg::Sentence sentence_msg;
   sentence_msg.sentence = sentence;
   sentence_msg.header.stamp = stamp;
   sentence_msg.header.frame_id = frame_id;
-  publisher->publish(sentence_msg);
 
-  if (typed && !typed->publish(sentence_msg.sentence, sentence_msg.header))
+  bool untyped = typed && !typed->publish(sentence_msg.sentence, sentence_msg.header);
+  if (untyped)
   {
     RCLCPP_DEBUG(LOGGER, "Sentence not converted to a typed message: %s", sentence);
   }
-}
 
+  if (publish_raw_nmea_string)
+  {
+    publisher->publish(sentence_msg);
+  }
+}
 
 static std::atomic<bool> threads_active(true);
 
 static void _thread_func(rclcpp::Node::SharedPtr n, int fd, std::string frame_id,
-                         uint32_t byte_time_ns, bool publish_typed)
+                         uint32_t byte_time_ns, bool publish_typed, bool publish_raw_nmea_string)
 {
   RCLCPP_DEBUG(LOGGER, "New connection handler thread beginning.");
 
   auto pub = n->create_publisher<nmea_msgs::msg::Sentence>("nmea_sentence", 5);
   auto sub = n->create_subscription<nmea_msgs::msg::Sentence>("nmea_sentence_out", 5,
-      [fd](const nmea_msgs::msg::Sentence::ConstSharedPtr msg) { tx_msg_callback(msg, fd); });
+                                                              [fd](const nmea_msgs::msg::Sentence::ConstSharedPtr msg)
+                                                              { tx_msg_callback(msg, fd); });
 
   std::unique_ptr<TypedPublishers> typed;
   if (publish_typed)
@@ -82,10 +86,10 @@ static void _thread_func(rclcpp::Node::SharedPtr n, int fd, std::string frame_id
     typed.reset(new TypedPublishers(n));
   }
 
-  struct pollfd pollfds[] = { { fd, POLLIN, 0 } };
+  struct pollfd pollfds[] = {{fd, POLLIN, 0}};
   char buffer[2048];
-  char* buffer_write = buffer;
-  char* buffer_end = &buffer[sizeof(buffer)];
+  char *buffer_write = buffer;
+  char *buffer_end = &buffer[sizeof(buffer)];
 
   while (threads_active && rclcpp::ok())
   {
@@ -135,7 +139,7 @@ static void _thread_func(rclcpp::Node::SharedPtr n, int fd, std::string frame_id
         }
         if (wait_for > 0)
         {
-          struct timespec req = { 0, wait_for * byte_time_ns }, rem;
+          struct timespec req = {0, wait_for * byte_time_ns}, rem;
           RCLCPP_DEBUG_STREAM(LOGGER, "Sleeping for " << wait_for << " bytes (" << byte_time_ns << " ns)");
           nanosleep(&req, &rem);
         }
@@ -187,15 +191,17 @@ static void _thread_func(rclcpp::Node::SharedPtr n, int fd, std::string frame_id
     RCLCPP_DEBUG_STREAM(LOGGER, "Buffer size after reading from fd: " << buffer_write - buffer);
     *buffer_write = '\0';
 
-    char* buffer_read = buffer;
+    char *buffer_read = buffer;
     while (1)
     {
-      char* sentence = strchr(buffer_read, '$');
-      if (sentence == NULL) break;
-      char* sentence_end = strchr(sentence, '\r');
-      if (sentence_end == NULL) break;
+      char *sentence = strchr(buffer_read, '$');
+      if (sentence == NULL)
+        break;
+      char *sentence_end = strchr(sentence, '\r');
+      if (sentence_end == NULL)
+        break;
       *sentence_end = '\0';
-      _handle_sentence(pub, typed.get(), now, sentence, frame_id.c_str());
+      _handle_sentence(pub, typed.get(), now, sentence, frame_id.c_str(),publish_raw_nmea_string);
       buffer_read = sentence_end + 1;
     }
 
@@ -212,7 +218,6 @@ static void _thread_func(rclcpp::Node::SharedPtr n, int fd, std::string frame_id
   close(fd);
 }
 
-
 struct RxThread
 {
   std::thread thread;
@@ -220,7 +225,7 @@ struct RxThread
   RxThread() : done(false) {}
 };
 
-static std::list<std::unique_ptr<RxThread> > rx_threads;
+static std::list<std::unique_ptr<RxThread>> rx_threads;
 
 int rx_prune_threads()
 {
@@ -245,7 +250,7 @@ void rx_stop_all()
   threads_active = false;
   // Handler threads poll with a 500ms timeout, so they exit promptly.
   int thread_close_i = rx_threads.size();
-  for (auto& rx_thread : rx_threads)
+  for (auto &rx_thread : rx_threads)
   {
     rx_thread->thread.join();
   }
@@ -254,13 +259,13 @@ void rx_stop_all()
 }
 
 void rx_thread_start(rclcpp::Node::SharedPtr n, int fd, std::string frame_id, uint32_t byte_time_ns,
-                     bool publish_typed)
+                     bool publish_typed, bool publish_raw_nmea_string)
 {
   rx_prune_threads();
   rx_threads.emplace_back(new RxThread());
-  RxThread* rx = rx_threads.back().get();
-  rx->thread = std::thread([=]() {
-    _thread_func(n, fd, frame_id, byte_time_ns, publish_typed);
-    rx->done = true;
-  });
+  RxThread *rx = rx_threads.back().get();
+  rx->thread = std::thread([=]()
+                           {
+    _thread_func(n, fd, frame_id, byte_time_ns, publish_typed, publish_raw_nmea_string);
+    rx->done = true; });
 }

@@ -47,6 +47,10 @@ if(BUILD_TESTING)
   add_launch_test(test/socket_node_launch_test.py
     TARGET socket_node_test
     TIMEOUT 120)
+
+  add_launch_test(test/serial_raw_launch_test.py
+    TARGET serial_raw_test
+    TIMEOUT 60)
 endif()
 
 ament_export_include_directories(include)

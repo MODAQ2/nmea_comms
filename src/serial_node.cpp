@@ -35,7 +35,7 @@ static const rclcpp::Logger LOGGER = rclcpp::get_logger("nmea_comms");
 
 
 void manage_connection(rclcpp::Node::SharedPtr n, std::string port, int32_t baud, std::string frame_id,
-                       bool publish_typed)
+                       bool publish_typed, bool publish_raw_nmea_string)
 {
   if (rx_prune_threads() > 0)
   {
@@ -117,7 +117,7 @@ void manage_connection(rclcpp::Node::SharedPtr n, std::string port, int32_t baud
     // Successful connection setup; kick off servicing thread.
     RCLCPP_INFO_STREAM(LOGGER, "Successfully connected on " << port << ".");
     previous_success = 1;
-    rx_thread_start(n, serial_fd, frame_id, 1000000000 / baud * 10, publish_typed);
+    rx_thread_start(n, serial_fd, frame_id, 1000000000 / baud * 10, publish_typed, publish_raw_nmea_string);
     break;
 
 close_serial:
@@ -143,11 +143,12 @@ int main(int argc, char **argv)
   std::string port = n->declare_parameter<std::string>("port", "/dev/ttyUSB0");
   int32_t baud = n->declare_parameter<int>("baud", 115200);
   std::string frame_id = n->declare_parameter<std::string>("frame_id", "navsat");
+  bool publish_raw_nmea_string = n->declare_parameter<bool>("publish_raw_nmea_string", true);
 
   bool publish_typed = n->declare_parameter<bool>("publish_typed", true);
 
   auto timer = n->create_wall_timer(std::chrono::seconds(1),
-                                    [=]() { manage_connection(n, port, baud, frame_id, publish_typed); });
+                                    [=]() { manage_connection(n, port, baud, frame_id, publish_typed, publish_raw_nmea_string); });
 
   rclcpp::spin(n);
 

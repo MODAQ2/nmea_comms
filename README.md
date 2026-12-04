@@ -15,7 +15,10 @@ Run the nodes with:
     ros2 launch nmea_comms tee.launch.py port:=/dev/ttyUSB0 baud:=115200
 
 Parameters: `port`, `baud` (serial only), `frame_id` (default `navsat`),
-`publish_typed` (serial only, default `true`).
+`publish_typed` (serial only, default `true`), and `publish_raw_nmea_string` (serial only,
+default `true`). Set `publish_raw_nmea_string` to `false` to disable all publishing on
+`nmea_sentence`, including unrecognised or invalid sentences. This does not affect typed
+publishing or the `nmea_sentence_out` subscription. Parameters are read at startup.
 
 When `publish_typed` is enabled, `serial_node` also converts each valid sentence (checksum verified)
 into the matching `nmea_msgs` message and publishes it on a topic named after the message in lower
@@ -23,5 +26,5 @@ case: `gpgga`, `gprmc`, `gpgsv`, `gpgsa`, `gpgst`, `gpvtg`, `gpzda`, `gphdt`, `g
 `hdg`, `hdm`, `ths`, `tirot`, `mhu`, `mmb`, `mta`, `mwd`, `vwr`, `vwt`, `wimda`, `wimwv` and `xdr`.
 Any talker ID is accepted (e.g. `$GNGGA` goes to `gpgga`; the original address is in `message_id`).
 Latitude/longitude are unsigned decimal degrees with the hemisphere in `lat_dir`/`lon_dir`, and empty
-fields become NaN (floats) or 0 (integers). Unrecognised sentences are still published on
-`nmea_sentence`.
+fields become NaN (floats) or 0 (integers). Unrecognised sentences are published on
+`nmea_sentence` only when raw publishing is enabled.
